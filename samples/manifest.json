@@ -1,0 +1,174 @@
+[
+  {
+    "id": "legal-basic",
+    "file": "legal-basic.replay",
+    "kind": "legal",
+    "bytes": 318,
+    "packets": 3,
+    "errors": []
+  },
+  {
+    "id": "legal-case",
+    "file": "legal-case.replay",
+    "kind": "legal",
+    "bytes": 200,
+    "packets": 2,
+    "errors": []
+  },
+  {
+    "id": "bad-truncated",
+    "file": "bad-truncated.replay",
+    "kind": "bad",
+    "bytes": 22,
+    "packets": 0,
+    "errors": [
+      {
+        "packetIndex": 1,
+        "offset": 0,
+        "code": "stream-truncated",
+        "reason": "第 1 个包声明长度 40 字节，但流中只剩 20 字节（截断）"
+      }
+    ]
+  },
+  {
+    "id": "bad-count",
+    "file": "bad-count.replay",
+    "kind": "bad",
+    "bytes": 132,
+    "packets": 0,
+    "errors": [
+      {
+        "packetIndex": 1,
+        "offset": 56,
+        "code": "count-mismatch",
+        "reason": "头部 ANCOUNT=2，准备解析第 2 条记录，但报文在偏移 56 已结束"
+      },
+      {
+        "packetIndex": 2,
+        "offset": 56,
+        "code": "count-mismatch",
+        "reason": "头部声明共 2 条（Q=1/AN=1/NS=0/AR=0），解析在偏移 56 结束，但报文长 72 字节，多出 16 字节"
+      }
+    ]
+  },
+  {
+    "id": "bad-class-type",
+    "file": "bad-class-type.replay",
+    "kind": "bad",
+    "bytes": 132,
+    "packets": 0,
+    "errors": [
+      {
+        "packetIndex": 1,
+        "offset": 36,
+        "code": "class-other",
+        "reason": "问题 1 的 QCLASS=3（CH），仅允许 IN(1)"
+      },
+      {
+        "packetIndex": 2,
+        "offset": 58,
+        "code": "type-other",
+        "reason": "ANSWER 记录 1 的 TYPE=15（MX），仅允许 A/AAAA/CNAME/SRV/TXT"
+      }
+    ]
+  },
+  {
+    "id": "bad-label",
+    "file": "bad-label.replay",
+    "kind": "bad",
+    "bytes": 126,
+    "packets": 0,
+    "errors": [
+      {
+        "packetIndex": 1,
+        "offset": 12,
+        "code": "label-reserved",
+        "reason": "地址偏移 12 的标签长度字节为 0x40（二进制 01000000）：高两位为保留值，标签最长只能 63 字节"
+      },
+      {
+        "packetIndex": 2,
+        "offset": 12,
+        "code": "label-reserved",
+        "reason": "地址偏移 12 的标签长度字节为 0x46（二进制 01000110）：高两位为保留值，标签最长只能 63 字节"
+      }
+    ]
+  },
+  {
+    "id": "bad-pointer-oob",
+    "file": "bad-pointer-oob.replay",
+    "kind": "bad",
+    "bytes": 55,
+    "packets": 0,
+    "errors": [
+      {
+        "packetIndex": 1,
+        "offset": 12,
+        "code": "pointer-oob",
+        "reason": "0xC0 指针指向 16383，超出报文长度 18"
+      },
+      {
+        "packetIndex": 2,
+        "offset": 12,
+        "code": "pointer-forward",
+        "reason": "0xC0 指针在偏移 12 前跳到 20（压缩指针只能指向更早的位置）"
+      }
+    ]
+  },
+  {
+    "id": "bad-pointer-loop",
+    "file": "bad-pointer-loop.replay",
+    "kind": "bad",
+    "bytes": 22,
+    "packets": 0,
+    "errors": [
+      {
+        "packetIndex": 1,
+        "offset": 12,
+        "code": "pointer-loop",
+        "reason": "0xC0 指针在偏移 12 前跳到 14 后经指针链绕回，形成环"
+      }
+    ]
+  },
+  {
+    "id": "bad-name-long",
+    "file": "bad-name-long.replay",
+    "kind": "bad",
+    "bytes": 356,
+    "packets": 0,
+    "errors": [
+      {
+        "packetIndex": 1,
+        "offset": 204,
+        "code": "name-too-long",
+        "reason": "域名展开线长超过 255 字节（在偏移 204 的标签处达到 257 字节）"
+      }
+    ]
+  },
+  {
+    "id": "bad-rdlength",
+    "file": "bad-rdlength.replay",
+    "kind": "bad",
+    "bytes": 191,
+    "packets": 0,
+    "errors": [
+      {
+        "packetIndex": 1,
+        "offset": 48,
+        "code": "rdlength-mismatch",
+        "reason": "ANSWER 记录 1 为 A 类型，RDLENGTH 必须为 4，实际为 3"
+      },
+      {
+        "packetIndex": 2,
+        "offset": 50,
+        "code": "rdlength-mismatch",
+        "reason": "ANSWER 记录 1 为 CNAME，域名在偏移 75 结束，但 RDLENGTH 声明到 77，相差 2 字节"
+      },
+      {
+        "packetIndex": 3,
+        "offset": 50,
+        "code": "rdlength-mismatch",
+        "reason": "TXT 字符段在偏移 50 声明 10 字节，超出 RDLENGTH 边界（剩余 4 字节）"
+      }
+    ]
+  }
+]

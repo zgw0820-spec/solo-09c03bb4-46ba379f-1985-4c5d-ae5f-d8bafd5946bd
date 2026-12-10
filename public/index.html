@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>内网域名后缀改写 · TCP DNS 回放演练台</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">DNS</span>
+    <div>
+      <h1>TCP DNS 回放演练台</h1>
+      <p>域名后缀改写 · 合法性校验 · 上线前试查</p>
+    </div>
+  </div>
+  <div class="top-status">
+    <span class="pill" id="live-version">未上线</span>
+    <span class="pill" id="live-policy">策略 —</span>
+    <span class="pill" id="dns-pill">DNS —</span>
+    <span class="pill" id="connect-pill">连接中…</span>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="card span-2">
+    <div class="card-head">
+      <h2>1 · 演练输入</h2>
+      <span class="hint">流格式：连续 [2 字节大端长度 + DNS 报文]·仅 IN 类 A/AAAA/CNAME/SRV/TXT</span>
+    </div>
+    <div class="grid-2">
+      <div class="field-group">
+        <label class="label">选择样本</label>
+        <div id="sample-list" class="sample-list"></div>
+      </div>
+      <div class="field-group">
+        <label class="label" for="upload-input">上传回放流（.replay / 任意二进制）</label>
+        <input id="upload-input" type="file" accept=".replay,.bin,.dat,application/octet-stream">
+        <div id="upload-info" class="hint"></div>
+        <div class="upload-fallback" id="drop-zone">也可把文件拖到这里</div>
+      </div>
+    </div>
+    <div class="grid-3 suffix-row">
+      <div class="field-group">
+        <label class="label" for="suffix-source">源后缀（上线前）</label>
+        <input id="suffix-source" type="text" value="corp.example.com" spellcheck="false" autocomplete="off">
+        <div class="hint">按整标签、忽略大小写匹配</div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="field-group">
+        <label class="label" for="suffix-target">目标后缀（上线后）</label>
+        <input id="suffix-target" type="text" value="new.example.net" spellcheck="false" autocomplete="off">
+        <div class="hint">改写 QNAME / 记录名 / CNAME·SRV 目标名</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="btn-analyze" class="primary">解析并预览改写</button>
+      <button id="btn-publish" class="danger">校验通过后上线</button>
+      <span id="action-spinner" class="spinner hidden"></span>
+      <span id="action-msg" class="action-msg"></span>
+    </div>
+  </section>
+  <section class="card span-2" id="result-card">
+    <div class="card-head">
+      <h2>2 · 解析结果</h2>
+      <div class="tabs" id="result-tabs">
+        <button class="tab active" data-tab="packets">包与记录</button>
+        <button class="tab" data-tab="errors">错误清单 <span id="error-badge" class="badge hidden">0</span></button>
+        <button class="tab" data-tab="rewrite">改写预览</button>
+      </div>
+    </div>
+    <div id="summary" class="summary empty">尚未解析</div>
+    <div class="tab-panel" id="tab-packets">
+      <div class="table-wrap">
+        <table class="data-table" id="packet-table">
+          <thead><tr><th>包号</th><th>流偏移</th><th>报文长度</th><th>ID</th><th>QD/AN/NS/AR</th><th>内容</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div id="packet-pager" class="pager"></div>
+    </div>
+    <div class="tab-panel hidden" id="tab-errors">
+      <div class="table-wrap">
+        <table class="data-table" id="error-table">
+          <thead><tr><th>包号</th><th>包内偏移</th><th>错误码</th><th>原因</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="tab-panel hidden" id="tab-rewrite">
+      <p class="hint">仅列出被改写的名称；未改写项省略。</p>
+      <div class="table-wrap">
+        <table class="data-table" id="rewrite-table">
+          <thead><tr><th>包号</th><th>字段</th><th>改写前</th><th>改写后</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+  <section class="card span-2" id="query-card">
+    <div class="card-head">
+      <h2>3 · 上线后试查</h2>
+      <span class="hint">按改写后的应答回包，并在同一快照内追随 CNAME 链；未命中回 NXDOMAIN</span>
+    </div>
+    <div class="query-row">
+      <div class="field-group grow">
+        <label class="label" for="query-name">域名</label>
+        <input id="query-name" type="text" value="www.new.example.net" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="field-group">
+        <label class="label" for="query-type">类型</label>
+        <select id="query-type">
+          <option>A</option><option>AAAA</option><option>CNAME</option><option>SRV</option><option>TXT</option>
+        </select>
+      </div>
+      <button id="btn-query" class="primary">试查</button>
+    </div>
+    <div id="query-result" class="query-result empty">尚未试查</div>
+  </section>
+
+  <section class="card" id="download-card">
+    <div class="card-head"><h2>4 · 流式下载</h2></div>
+    <p class="hint">下载当前快照的 0xC0 压缩改写包流。下载期间切换版本不会中断在途请求。</p>
+    <div class="actions">
+      <button id="btn-download" class="primary">流式下载当前版本</button>
+      <button id="btn-verify">连下两次校验一致</button>
+    </div>
+    <div id="download-progress" class="progress hidden"><div class="progress-bar"></div><span></div>
+    <div id="download-info" class="hint"></div>
+  </section>
+
+  <section class="card" id="status-card">
+    <div class="card-head"><h2>5 · 存活与状态</h2></div>
+    <div class="stats" id="live-stats"></div>
+    <h3 class="sub">最近 UDP DNS 查询</h3>
+    <div class="table-wrap compact">
+      <table class="data-table" id="dns-table">
+        <thead><tr><th>时间</th><th>来源</th><th>查询</th><th>结果</th><th>链</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>快照版本切换后旧版本仍按原字节服务在途下载；解析器对所有循环设硬上限，畸形包只记录不阻塞。</span>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>

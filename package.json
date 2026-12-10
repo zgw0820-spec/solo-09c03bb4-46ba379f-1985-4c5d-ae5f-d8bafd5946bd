@@ -1,0 +1,12 @@
+{
+  "name": "dns-rewrite-drill",
+  "version": "1.0.0",
+  "private": true,
+  "description": "内网域名后缀改写 · RFC 1035 TCP DNS 回放演练台",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server/main.js",
+    "test": "node --test test/*.test.js"
+  }
+}

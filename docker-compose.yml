@@ -1,0 +1,22 @@
+services:
+  drill:
+    build: .
+    image: dns-rewrite-drill:local
+    container_name: dns-rewrite-drill
+    restart: unless-stopped
+    ports:
+      - "8080:8080"     # 演练台网页 + HTTP API
+      - "5353:5353/udp" # 本地 UDP DNS 应答
+    environment:
+      HTTP_PORT: "8080"
+      DNS_PORT: "5353"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/state').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 512M

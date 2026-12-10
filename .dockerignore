@@ -1,0 +1,7 @@
+.git
+test
+tools
+samples
+data
+node_modules
+*.log
