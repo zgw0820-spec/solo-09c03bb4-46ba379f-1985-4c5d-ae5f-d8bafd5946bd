@@ -137,6 +137,16 @@ export function encodePacket(packet) {
         }
         break;
       }
+      case 6: {
+        emitName(record.rdata.mname);
+        emitName(record.rdata.rname);
+        appendU32(record.rdata.serial >>> 0);
+        appendU32(record.rdata.refresh >>> 0);
+        appendU32(record.rdata.retry >>> 0);
+        appendU32(record.rdata.expire >>> 0);
+        appendU32(record.rdata.minimum >>> 0);
+        break;
+      }
       default:
         throw new Error(`unsupported rtype ${record.type}`);
     }

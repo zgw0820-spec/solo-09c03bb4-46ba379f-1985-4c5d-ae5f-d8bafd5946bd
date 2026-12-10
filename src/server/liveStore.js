@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
-import { compileStream, previewRewrite } from '../dns/pipeline.js';
-import { PolicyRegistry } from '../dns/snapshot.js';
-import { SampleWriter } from '../dns/sampleWriter.js';
+import { compileStream, previewRewrite, validateIxfr } from '../dns/pipeline.js';
+import { PolicyRegistry, Snapshot } from '../dns/snapshot.js';
 import { parseReplayStream } from '../dns/parser.js';
 import { SAMPLES } from '../dns/samples.js';
-import { encodePacket } from '../dns/encoder.js';
-import { nameText } from '../dns/wire.js';
+import { nameText, TYPE_NAMES } from '../dns/wire.js';
+import { mergeIxfr, ZoneError } from '../dns/zone.js';
 
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_UPLOADS = 24;
@@ -107,7 +106,7 @@ export class LiveStore {
           section: 'QUESTION',
           name: nameText(q.name),
           type: q.type,
-          typeName: q.type === 1 ? 'A' : q.type === 28 ? 'AAAA' : q.type === 5 ? 'CNAME' : q.type === 33 ? 'SRV' : q.type === 16 ? 'TXT' : `TYPE${q.type}`,
+          typeName: TYPE_NAMES[q.type] || `TYPE${q.type}`,
           class: q.class,
           ttl: null,
           value: '',
@@ -122,11 +121,12 @@ export class LiveStore {
         else if (rec.type === 5) value = nameText(rec.rdata.target);
         else if (rec.type === 33) value = `${nameText(rec.rdata.target)} (prio ${rec.rdata.priority}, weight ${rec.rdata.weight}, port ${rec.rdata.port})`;
         else if (rec.type === 16) value = rec.rdata.strings.map((s) => Buffer.from(s).toString()).join(' | ');
+        else if (rec.type === 6) value = `SOA ${nameText(rec.rdata.mname)} ${nameText(rec.rdata.rname)} serial=${rec.rdata.serial >>> 0}`;
         rows.push({
           section: rec.section,
           name: nameText(rec.name),
           type: rec.type,
-          typeName: rec.type === 1 ? 'A' : rec.type === 28 ? 'AAAA' : rec.type === 5 ? 'CNAME' : rec.type === 33 ? 'SRV' : rec.type === 16 ? 'TXT' : `TYPE${rec.type}`,
+          typeName: TYPE_NAMES[rec.type] || `TYPE${rec.type}`,
           class: rec.class,
           ttl: rec.ttl,
           value,
@@ -144,16 +144,38 @@ export class LiveStore {
       });
     }
 
+    // Zone-transfer semantic validation (runs after a clean parse + rewrite).
+    let transfer = null;
+    if (parsed.errors.length === 0 && hasPolicy && rewrite?.ok) {
+      transfer = this.validateTransferFromBuffer(src.buffer, { source, target });
+    }
+
     return {
-      ok: parsed.errors.length === 0,
+      ok: parsed.errors.length === 0 && !(transfer && transfer.ok === false),
       source: { name: src.name, title: src.title, bytes: src.buffer.length },
       stats: parsed.stats,
-      errors: parsed.errors,
+      errors: parsed.errors.concat(transfer?.ok === false ? transfer.errors : []),
       packets,
       truncatedPreview: parsed.packets.length > previewLimit || recordCount >= MAX_PREVIEW_RECORDS,
       rewrite,
+      transfer,
       policy: hasPolicy ? { source, target } : null
     };
+  }
+
+  // Run the zone-level checks (baseline materialisation or IXFR merge) without
+  // publishing anything.
+  validateTransferFromBuffer(buffer, form) {
+    const compiled = compileStream(buffer, form);
+    if (!compiled.ok) return compiled;
+    if (compiled.mode === 'ixfr') {
+      const previous = this.active();
+      return validateIxfr(compiled.packets, previous, compiled.stats);
+    }
+    if (compiled.zone) {
+      return { ok: true, mode: compiled.mode, zone: compiled.zone.stats(), stats: compiled.stats };
+    }
+    return { ok: true, mode: 'legacy', stats: compiled.stats };
   }
 
   publish({ sampleId, uploadId, source, target }) {
@@ -164,23 +186,75 @@ export class LiveStore {
     const result = compileStream(src.buffer, { source, target }, { sourceName: src.name });
     if (!result.ok) return result;
 
-    const snapshot = result.snapshot;
+    let snapshot;
+    if (result.mode === 'ixfr') {
+      const previous = this.active();
+      if (!previous || !previous.zone) {
+        return {
+          ok: false,
+          stage: 'zone',
+          errors: [{
+            stage: 'zone',
+            code: 'ixfr-no-baseline',
+            reason: 'IXFR 合入要求线上已存在含 SOA 的区基线（请先上线单 SOA 或 AXFR 基线）',
+            detail: {},
+            packetIndex: result.packets[0]?.index ?? 1,
+            offset: 12
+          }],
+          stats: result.stats
+        };
+      }
+      let merged;
+      try {
+        merged = mergeIxfr(previous.zone, result.packets);
+      } catch (err) {
+        if (err instanceof ZoneError) {
+          return {
+            ok: false,
+            stage: 'zone',
+            errors: [{ stage: 'zone', code: err.code, reason: err.reason, detail: err.detail, packetIndex: err.packetIndex, offset: err.offset }],
+            stats: result.stats
+          };
+        }
+        throw err;
+      }
+      snapshot = new Snapshot({
+        version: 0,
+        policy: result.policy,
+        packets: result.packets,
+        zone: merged.zone,
+        mode: 'ixfr',
+        meta: {
+          ...result.meta,
+          zone: merged.zone.stats(),
+          ixfrBlocks: merged.blocks.length,
+          baseVersion: previous.version,
+          serials: merged.serials
+        }
+      });
+    } else {
+      snapshot = result.snapshot;
+    }
+
     snapshot.sourceName = src.name;
     snapshot.sha256 = computeStreamHash(snapshot);
     this.registry.publish(snapshot);
     this.publishHistory.push({
       version: snapshot.version,
+      mode: snapshot.mode,
       source,
       target,
       sourceName: src.name,
       packetCount: snapshot.buffers.length,
       bytes: snapshot.totalBytes,
+      serial: snapshot.zone?.soa ? snapshot.zone.soa.rdata.serial >>> 0 : null,
       at: new Date().toISOString()
     });
     if (this.publishHistory.length > 10) this.publishHistory.shift();
     return {
       ok: true,
       version: snapshot.version,
+      mode: snapshot.mode,
       stats: snapshot.stats(),
       sha256: snapshot.sha256,
       totalBytes: snapshot.totalBytes

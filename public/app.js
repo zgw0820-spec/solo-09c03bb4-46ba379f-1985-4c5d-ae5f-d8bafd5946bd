@@ -26,7 +26,8 @@ function init() {
     'packet-pager', 'error-table', 'error-badge', 'rewrite-table', 'result-tabs', 'tab-packets',
     'tab-errors', 'tab-rewrite', 'query-name', 'query-type', 'btn-query', 'query-result',
     'btn-download', 'btn-verify', 'download-progress', 'download-info', 'live-stats', 'dns-table',
-    'live-version', 'live-policy', 'dns-pill', 'connect-pill'
+    'live-version', 'live-policy', 'dns-pill', 'connect-pill',
+    'transfer-type', 'transfer-name', 'transfer-serial', 'btn-transfer', 'transfer-result', 'tcp-table'
   ]) {
     els[id] = $(id);
   }
@@ -36,6 +37,7 @@ function init() {
   els['btn-query'].addEventListener('click', () => runQuery());
   els['btn-download'].addEventListener('click', () => runDownload(false));
   els['btn-verify'].addEventListener('click', () => runDownload(true));
+  els['btn-transfer'].addEventListener('click', () => runTransfer());
   els['upload-input'].addEventListener('change', onUpload);
   els['query-name'].addEventListener('keydown', (e) => {
     if (e.key === 'Enter') runQuery();
@@ -494,6 +496,52 @@ async function streamOnce(fill, label, quiet = false) {
   return { bytes, frames: frameCount, sha256: hash.digest() };
 }
 
+async function runTransfer() {
+  const type = els['transfer-type'].value;
+  const name = els['transfer-name'].value.trim();
+  const serialRaw = els['transfer-serial'].value.trim();
+  const out = els['transfer-result'];
+  out.classList.remove('empty');
+  out.innerHTML = '<div class="hint">区传送中…</div>';
+  const params = new URLSearchParams({ type, name });
+  if (type === 'IXFR' && serialRaw !== '') params.set('serial', serialRaw);
+  try {
+    const res = await fetch(`/api/zone/transfer?${params.toString()}`, { cache: 'no-store' });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      out.innerHTML = `<div class="action-msg bad">HTTP ${res.status}：${esc(body.reason || body.error || '区传送失败')}</div>`;
+      return;
+    }
+    const kind = res.headers.get('x-transfer-kind');
+    const reason = decodeURIComponent(res.headers.get('x-transfer-reason') || '');
+    const frames = Number(res.headers.get('x-frame-count') || 0);
+    const serial = res.headers.get('x-serial');
+    const bytes = Number(res.headers.get('x-stream-bytes') || 0);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    // Count DNS messages via the 2-byte TCP length prefix and verify each parses
+    // as an independent message boundary.
+    let off = 0;
+    let messages = 0;
+    while (off + 2 <= buf.length) {
+      const len = (buf[off] << 8) | buf[off + 1];
+      off += 2 + len;
+      messages += 1;
+    }
+    const complete = off === buf.length;
+    const kindText = { axfr: 'AXFR 全量', ixfr: 'IXFR 增量', 'ixfr-same': 'IXFR 无变更（单 SOA）' }[kind] || kind;
+    out.innerHTML = `
+      <div class="kv" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+        <span class="rcode noerror">${esc(kindText)}</span>
+        <span class="hint">${esc(reason)}</span>
+      </div>
+      <div class="answer-row"><span class="type-tag">帧</span><span>${messages} 个独立 DNS 消息（每帧独立 0xC0 压缩）</span></div>
+      <div class="answer-row"><span class="type-tag">字节</span><span>${bytes} B · 边界完整：${complete ? '是' : '否'}</span></div>
+      <div class="answer-row"><span class="type-tag">当前序号</span><span>${esc(serial)}</span></div>`;
+  } catch (err) {
+    out.innerHTML = `<div class="action-msg bad">区传送失败：${esc(err.message)}</div>`;
+  }
+}
+
 function createHash() {
   // Minimal incremental SHA-256 via WebCrypto is not streaming-friendly, so use
   // a compact pure-JS implementation.
@@ -597,21 +645,26 @@ function applyState(s) {
   els['dns-pill'].className = 'pill ' + (s.dns?.listening ? 'ok' : 'bad');
   renderStats(s);
   renderDnsRecent(s);
+  renderTcpRecent(s);
   refreshPublishState();
 }
 
 function renderStats(s) {
   const mem = s.memory || {};
   const dns = s.dns?.counters || {};
+  const tcp = s.tcp?.counters || {};
   const items = [
     [s.active ? `v${s.version}` : '—', '当前版本'],
     [s.active?.packetCount ?? 0, '快照包数'],
+    [s.active?.serial ?? '—', '区序号'],
     [s.inFlightDownloads, '在途下载'],
     [s.downloadRequests, '下载请求累计'],
     [formatBytes(s.bytesStreamed || 0), '已流式输出'],
     [formatBytes(mem.rss || 0), '进程 RSS'],
     [dns.queries ?? 0, 'UDP 查询'],
     [dns.nxdomain ?? 0, 'NXDOMAIN'],
+    [tcp.axfr ?? 0, 'TCP AXFR'],
+    [tcp.ixfr ?? 0, 'TCP IXFR']
   ];
   els['live-stats'].innerHTML = items
     .map(([v, k]) => `<div class="stat"><b>${esc(String(v))}</b><span>${esc(k)}</span></div>`)
@@ -632,6 +685,23 @@ function renderDnsRecent(s) {
     tr.innerHTML = `<td class="mono">${esc((r.at || '').slice(11, 19))}</td><td class="mono">${esc(r.remote || '')}</td>
       <td class="name">${esc(r.name || '')} <span class="type-tag">${esc(r.type || '')}</span></td>
       <td>${esc(r.rcodeText || r.outcome || '')}</td><td class="hint">${esc(chain)}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+function renderTcpRecent(s) {
+  const tbody = els['tcp-table'].querySelector('tbody');
+  const recent = s.tcp?.recent || [];
+  tbody.innerHTML = '';
+  if (recent.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" class="hint">尚无 TCP 区传送。可用 dig @127.0.0.1 -p ${s.dns?.address?.port || 5353} AXFR new.example.net +tcp 验证。</td></tr>`;
+    return;
+  }
+  for (const r of recent.slice(0, 25)) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td class="mono">${esc((r.at || '').slice(11, 19))}</td>
+      <td class="name">${esc(r.qname || '')} <span class="type-tag">${esc(r.qtype || '')}</span></td>
+      <td>${esc(r.outcome || '')}</td><td class="mono">${esc(r.frames ?? '—')}</td><td class="mono">${esc(r.serial ?? '—')}</td>`;
     tbody.appendChild(tr);
   }
 }

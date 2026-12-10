@@ -16,6 +16,30 @@
     "errors": []
   },
   {
+    "id": "legal-soa-baseline",
+    "file": "legal-soa-baseline.replay",
+    "kind": "legal",
+    "bytes": 261,
+    "packets": 1,
+    "errors": []
+  },
+  {
+    "id": "legal-axfr",
+    "file": "legal-axfr.replay",
+    "kind": "legal",
+    "bytes": 454,
+    "packets": 3,
+    "errors": []
+  },
+  {
+    "id": "legal-ixfr",
+    "file": "legal-ixfr.replay",
+    "kind": "legal",
+    "bytes": 669,
+    "packets": 3,
+    "errors": []
+  },
+  {
     "id": "bad-truncated",
     "file": "bad-truncated.replay",
     "kind": "bad",
@@ -68,7 +92,7 @@
         "packetIndex": 2,
         "offset": 58,
         "code": "type-other",
-        "reason": "ANSWER 记录 1 的 TYPE=15（MX），仅允许 A/AAAA/CNAME/SRV/TXT"
+        "reason": "ANSWER 记录 1 的 TYPE=15（MX），记录仅允许 A/AAAA/CNAME/SRV/TXT/SOA（IXFR/AXFR 只能出现在问题节）"
       }
     ]
   },
@@ -170,5 +194,76 @@
         "reason": "TXT 字符段在偏移 50 声明 10 字节，超出 RDLENGTH 边界（剩余 4 字节）"
       }
     ]
+  },
+  {
+    "id": "bad-soa-rdlength",
+    "file": "bad-soa-rdlength.replay",
+    "kind": "bad",
+    "bytes": 131,
+    "packets": 0,
+    "errors": [
+      {
+        "packetIndex": 1,
+        "offset": 113,
+        "code": "rdlength-mismatch",
+        "reason": "ANSWER 记录 1 为 SOA，SERIAL/REFRESH/RETRY/EXPIRE/MINIMUM 必须恰好 20 字节，实际剩余 16 字节"
+      }
+    ]
+  },
+  {
+    "id": "bad-ixfr-serial-mismatch",
+    "file": "bad-ixfr-serial-mismatch.replay",
+    "kind": "bad-zone",
+    "bytes": 270,
+    "packets": 1,
+    "errors": []
+  },
+  {
+    "id": "bad-ixfr-delete-missing",
+    "file": "bad-ixfr-delete-missing.replay",
+    "kind": "bad-zone",
+    "bytes": 272,
+    "packets": 1,
+    "errors": []
+  },
+  {
+    "id": "bad-ixfr-out-of-zone",
+    "file": "bad-ixfr-out-of-zone.replay",
+    "kind": "bad-zone",
+    "bytes": 271,
+    "packets": 1,
+    "errors": []
+  },
+  {
+    "id": "bad-ixfr-serial-not-incremented",
+    "file": "bad-ixfr-serial-not-incremented.replay",
+    "kind": "bad-zone",
+    "bytes": 234,
+    "packets": 1,
+    "errors": []
+  },
+  {
+    "id": "bad-ixfr-duplicate",
+    "file": "bad-ixfr-duplicate.replay",
+    "kind": "bad-zone",
+    "bytes": 270,
+    "packets": 1,
+    "errors": []
+  },
+  {
+    "id": "bad-ixfr-cname-conflict",
+    "file": "bad-ixfr-cname-conflict.replay",
+    "kind": "bad-zone",
+    "bytes": 289,
+    "packets": 1,
+    "errors": []
+  },
+  {
+    "id": "bad-axfr-soa-mismatch",
+    "file": "bad-axfr-soa-mismatch.replay",
+    "kind": "bad-zone",
+    "bytes": 234,
+    "packets": 1,
+    "errors": []
   }
 ]

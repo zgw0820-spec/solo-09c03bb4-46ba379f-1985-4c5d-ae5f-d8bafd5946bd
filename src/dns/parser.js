@@ -6,10 +6,12 @@ import {
   TYPE_NAMES,
   CLASS_NAMES,
   ALLOWED_TYPES,
+  ALLOWED_QTYPES,
   CLASS_IN,
   TYPE_A,
   TYPE_AAAA,
   TYPE_CNAME,
+  TYPE_SOA,
   TYPE_SRV,
   TYPE_TXT,
   nameWireLength
@@ -19,6 +21,16 @@ const HEADER_LEN = 12;
 
 function u16(buf, p) {
   return (buf[p] << 8) | buf[p + 1];
+}
+
+function u32(buf, p) {
+  return ((buf[p] << 24) >>> 0) + (buf[p + 1] << 16) + (buf[p + 2] << 8) + buf[p + 3];
+}
+
+// SOA REFRESH/RETRY/EXPIRE are signed 32-bit per RFC 1035 (SERIAL/MINIMUM are
+// unsigned); keep both readings available.
+function s32(buf, p) {
+  return (u32(buf, p) | 0);
 }
 
 function ipv4Text(bytes) {
@@ -92,16 +104,16 @@ function parseQuestion(buf, cursor, index) {
       { qclass, qtype }
     );
   }
-  if (!ALLOWED_TYPES.has(qtype)) {
+  if (!ALLOWED_QTYPES.has(qtype)) {
     throw new DnsParseError(
       'type-other',
       p,
-      `问题 ${index} 的 QTYPE=${qtype}（${typeName(qtype)}），仅允许 A/AAAA/CNAME/SRV/TXT`,
+      `问题 ${index} 的 QTYPE=${qtype}（${typeName(qtype)}），仅允许 A/AAAA/CNAME/SRV/TXT/SOA/AXFR/IXFR`,
       { qtype, qclass }
     );
   }
   return {
-    question: { name: decoded.labels, nameText: null, type: qtype, class: qclass },
+    question: { name: decoded.labels, nameText: null, type: qtype, class: qclass, nameOffset: cursor, typeOffset: p },
     next: p + 4
   };
 }
@@ -138,7 +150,7 @@ function parseRecord(buf, cursor, sectionName, index) {
     throw new DnsParseError(
       'type-other',
       typeOffset,
-      `${sectionName} 记录 ${index} 的 TYPE=${type}（${typeName(type)}），仅允许 A/AAAA/CNAME/SRV/TXT`,
+      `${sectionName} 记录 ${index} 的 TYPE=${type}（${typeName(type)}），记录仅允许 A/AAAA/CNAME/SRV/TXT/SOA（IXFR/AXFR 只能出现在问题节）`,
       { section: sectionName, recordIndex: index, type, class: cls }
     );
   }
@@ -223,12 +235,63 @@ function parseRecord(buf, cursor, sectionName, index) {
       rdata = { kind: 'TXT', strings: readCharacterStrings(buf, rdataStart, rdataEnd) };
       break;
     }
+    case TYPE_SOA: {
+      if (rdlength < 2) {
+        throw new DnsParseError(
+          'rdlength-mismatch',
+          rdlengthOffset,
+          `${sectionName} 记录 ${index} 为 SOA，RDLENGTH 至少为 2（MNAME/RNAME 两个域名 + 20 字节字段），实际为 ${rdlength}`,
+          { section: sectionName, recordIndex: index, rdlength, expectedMin: 22 }
+        );
+      }
+      const mname = decodeName(buf, rdataStart);
+      if (mname.end >= rdataEnd) {
+        throw new DnsParseError(
+          'rdlength-mismatch',
+          rdataStart,
+          `${sectionName} 记录 ${index} 为 SOA，MNAME 之后没有空间容纳 RNAME 与 20 字节字段`,
+          { section: sectionName, recordIndex: index, rdlength, mnameEnd: mname.end, rdataEnd }
+        );
+      }
+      const rname = decodeName(buf, mname.end);
+      const fieldsStart = rname.end;
+      if (rdataEnd - fieldsStart !== 20) {
+        throw new DnsParseError(
+          'rdlength-mismatch',
+          fieldsStart,
+          `${sectionName} 记录 ${index} 为 SOA，SERIAL/REFRESH/RETRY/EXPIRE/MINIMUM 必须恰好 20 字节，实际剩余 ${rdataEnd - fieldsStart} 字节`,
+          { section: sectionName, recordIndex: index, rdlength, remaining: rdataEnd - fieldsStart, expected: 20 }
+        );
+      }
+      rdata = {
+        kind: 'SOA',
+        mname: mname.labels,
+        rname: rname.labels,
+        serial: u32(buf, fieldsStart),
+        refresh: s32(buf, fieldsStart + 4),
+        retry: s32(buf, fieldsStart + 8),
+        expire: s32(buf, fieldsStart + 12),
+        minimum: u32(buf, fieldsStart + 16)
+      };
+      break;
+    }
     default:
       throw new DnsParseError('type-other', typeOffset, `${sectionName} 记录 ${index} 类型不受支持`);
   }
 
   return {
-    record: { name: decoded.labels, type, class: cls, ttl, rdata, section: sectionName },
+    record: {
+      name: decoded.labels,
+      type,
+      class: cls,
+      ttl,
+      rdata,
+      section: sectionName,
+      nameOffset: cursor,
+      typeOffset,
+      rdataOffset: rdataStart,
+      rdlengthOffset
+    },
     next: rdataEnd
   };
 }

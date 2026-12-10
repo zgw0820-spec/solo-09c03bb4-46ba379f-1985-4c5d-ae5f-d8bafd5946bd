@@ -3,30 +3,39 @@
 // DnsParseError (never into an infinite loop or an unbounded allocation).
 
 export const TYPE_A = 1;
+export const TYPE_NS = 2;
 export const TYPE_CNAME = 5;
+export const TYPE_SOA = 6;
 export const TYPE_TXT = 16;
 export const TYPE_AAAA = 28;
 export const TYPE_SRV = 33;
+export const TYPE_IXFR = 251;
+export const TYPE_AXFR = 252;
 export const CLASS_IN = 1;
 
 export const TYPE_NAMES = {
   1: 'A',
-  5: 'CNAME',
-  16: 'TXT',
-  28: 'AAAA',
-  33: 'SRV',
   2: 'NS',
+  5: 'CNAME',
   6: 'SOA',
   12: 'PTR',
   15: 'MX',
   16: 'TXT',
+  28: 'AAAA',
+  33: 'SRV',
   41: 'OPT',
+  251: 'IXFR',
+  252: 'AXFR',
   255: 'ANY'
 };
 
 export const CLASS_NAMES = { 1: 'IN', 2: 'CS', 3: 'CH', 4: 'HS' };
 
-export const ALLOWED_TYPES = new Set([TYPE_A, TYPE_AAAA, TYPE_CNAME, TYPE_SRV, TYPE_TXT]);
+// Record (RR) types allowed inside replay streams.
+export const ALLOWED_TYPES = new Set([TYPE_A, TYPE_AAAA, TYPE_CNAME, TYPE_SRV, TYPE_TXT, TYPE_SOA]);
+// Question QTYPEs additionally allow the zone-transfer meta types. IXFR/AXFR
+// may only appear in questions, never as record TYPEs.
+export const ALLOWED_QTYPES = new Set([...ALLOWED_TYPES, TYPE_IXFR, TYPE_AXFR]);
 
 export const MAX_NAME_WIRE = 255;
 export const MAX_PACKET_BYTES = 65535;

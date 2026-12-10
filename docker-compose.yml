@@ -7,6 +7,7 @@ services:
     ports:
       - "8080:8080"     # 演练台网页 + HTTP API
       - "5353:5353/udp" # 本地 UDP DNS 应答
+      - "5353:5353/tcp" # RFC 5936 AXFR / RFC 1995 IXFR 区传送（从节点对账）
     environment:
       HTTP_PORT: "8080"
       DNS_PORT: "5353"

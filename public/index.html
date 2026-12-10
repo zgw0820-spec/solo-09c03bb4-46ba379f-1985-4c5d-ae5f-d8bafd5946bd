@@ -111,7 +111,7 @@
       <div class="field-group">
         <label class="label" for="query-type">类型</label>
         <select id="query-type">
-          <option>A</option><option>AAAA</option><option>CNAME</option><option>SRV</option><option>TXT</option>
+          <option>A</option><option>AAAA</option><option>CNAME</option><option>SRV</option><option>TXT</option><option>SOA</option>
         </select>
       </div>
       <button id="btn-query" class="primary">试查</button>
@@ -130,13 +130,46 @@
     <div id="download-info" class="hint"></div>
   </section>
 
+  <section class="card span-2" id="transfer-card">
+    <div class="card-head">
+      <h2>5 · 区传送对账（AXFR / IXFR · 5353/tcp）</h2>
+      <span class="hint">与从节点同一套规划：同号回单 SOA，命中留存历史回 IXFR，否则转 AXFR</span>
+    </div>
+    <div class="query-row">
+      <div class="field-group">
+        <label class="label" for="transfer-type">传送类型</label>
+        <select id="transfer-type">
+          <option value="AXFR">AXFR（RFC 5936 全量）</option>
+          <option value="IXFR">IXFR（RFC 1995 增量，带客户端 SOA 序号）</option>
+        </select>
+      </div>
+      <div class="field-group grow">
+        <label class="label" for="transfer-name">区顶点</label>
+        <input id="transfer-name" type="text" value="new.example.net" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="field-group">
+        <label class="label" for="transfer-serial">客户端 SOA 序号（仅 IXFR）</label>
+        <input id="transfer-serial" type="text" placeholder="留空=无 SOA，转 AXFR" spellcheck="false" autocomplete="off">
+      </div>
+      <button id="btn-transfer" class="primary">发起区传送</button>
+    </div>
+    <div id="transfer-result" class="query-result empty">尚未发起区传送。TCP 亦可：<code>dig @127.0.0.1 -p 5353 AXFR new.example.net +tcp</code></div>
+  </section>
+
   <section class="card" id="status-card">
-    <div class="card-head"><h2>5 · 存活与状态</h2></div>
+    <div class="card-head"><h2>6 · 存活与状态</h2></div>
     <div class="stats" id="live-stats"></div>
     <h3 class="sub">最近 UDP DNS 查询</h3>
     <div class="table-wrap compact">
       <table class="data-table" id="dns-table">
         <thead><tr><th>时间</th><th>来源</th><th>查询</th><th>结果</th><th>链</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <h3 class="sub">最近 TCP 区传送</h3>
+    <div class="table-wrap compact">
+      <table class="data-table" id="tcp-table">
+        <thead><tr><th>时间</th><th>查询</th><th>结果</th><th>帧数</th><th>序号</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>

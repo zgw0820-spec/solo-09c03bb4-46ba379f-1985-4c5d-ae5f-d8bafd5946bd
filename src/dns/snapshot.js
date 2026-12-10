@@ -1,5 +1,6 @@
 import { encodePacket } from './encoder.js';
 import { nameKey, nameText, TYPE_NAMES } from './wire.js';
+import { buildZoneStreamPackets } from './transfer.js';
 
 function allRecords(packet) {
   return [...packet.answers, ...packet.authority, ...packet.additional];
@@ -11,18 +12,42 @@ function recordEntry(rec, packet, buffer, index) {
 
 // Immutable published state. Replacing the active snapshot never mutates it,
 // so in-flight downloads and queries keep seeing the version they started with.
+//
+// Two shapes are supported:
+//   * legacy packet corpora (no SOA): indexed exactly like the original drill,
+//   * zone-backed snapshots carrying an RFC 1035 Zone object; their stored
+//     frame bytes are regenerated deterministically from canonical zone data.
 export class Snapshot {
-  constructor({ version, policy, packets, meta, createdAt }) {
+  constructor({ version, policy, packets, meta, createdAt, zone = null, mode = 'legacy' }) {
     this.version = version;
     this.policy = policy;
     this.meta = meta || {};
+    this.zone = zone;
+    this.mode = zone ? mode || 'zone' : mode;
     this.createdAt = createdAt || new Date().toISOString();
     this.buffers = [];
     this.byName = new Map();
     this.byQuestion = new Map();
     this.recordCount = 0;
 
-    packets.forEach((packet, idx) => {
+    let effectivePackets = packets;
+    if (zone) {
+      // Materialise canonical frames once; publishing never re-derives them.
+      const zoneBuffers = buildZoneStreamPackets(zone);
+      effectivePackets = zoneBuffers.map((buffer, idx) => ({
+        index: idx + 1,
+        id: 0,
+        flags: 0,
+        counts: { qd: 0, an: 0, ns: 0, ar: 0 },
+        questions: [],
+        answers: idx === 0 ? [zone.soa, ...zone.dataRecords()] : [],
+        authority: [],
+        additional: [],
+        compressedBuffer: buffer
+      }));
+    }
+
+    effectivePackets.forEach((packet, idx) => {
       const buffer = packet.compressedBuffer || encodePacket(packet);
       const entry = { packet, buffer, order: idx };
       this.buffers.push(entry);
@@ -38,6 +63,22 @@ export class Snapshot {
         this.byName.get(key).push(recordEntry(rec, packet, buffer, idx));
       }
     });
+
+    if (zone) {
+      // Re-index every canonical record (intermediate AXFR frames only carry a
+      // subset of records in their parsed views; the zone is the source of truth).
+      this.byName = new Map();
+      this.byQuestion = new Map();
+      this.recordCount = 0;
+      const firstBuffer = this.buffers[0]?.buffer;
+      const canonicalPacket = { index: 1 };
+      for (const rec of [zone.soa, ...zone.dataRecords()]) {
+        this.recordCount += 1;
+        const key = nameKey(rec.name);
+        if (!this.byName.has(key)) this.byName.set(key, []);
+        this.byName.get(key).push({ record: rec, packet: canonicalPacket, buffer: firstBuffer, packetIndex: 1 });
+      }
+    }
 
     this.totalBytes = this.buffers.reduce((a, b) => a + b.buffer.length + 2, 0);
   }
@@ -117,10 +158,13 @@ export class Snapshot {
   stats() {
     return {
       version: this.version,
+      mode: this.mode,
       packetCount: this.buffers.length,
       recordCount: this.recordCount,
       nameCount: this.byName.size,
       bytes: this.totalBytes,
+      serial: this.zone?.soa ? this.zone.soa.rdata.serial >>> 0 : null,
+      zone: this.zone ? this.zone.stats() : null,
       policy: this.policy ? { source: this.policy.source, target: this.policy.target } : null,
       createdAt: this.createdAt,
       meta: this.meta
@@ -135,6 +179,9 @@ function summary(rec, packetIndex) {
   else if (rec.type === 5) value = nameText(rec.rdata.target);
   else if (rec.type === 33) value = `${rec.rdata.priority}/${rec.rdata.weight}/${rec.rdata.port} ${nameText(rec.rdata.target)}`;
   else if (rec.type === 16) value = rec.rdata.strings.map((s) => Buffer.from(s).toString()).join(' ');
+  else if (rec.type === 6) {
+    value = `${nameText(rec.rdata.mname)} ${nameText(rec.rdata.rname)} serial=${rec.rdata.serial >>> 0} refresh=${rec.rdata.refresh} retry=${rec.rdata.retry} expire=${rec.rdata.expire} min=${rec.rdata.minimum >>> 0}`;
+  }
   return {
     packetIndex,
     section: rec.section,

@@ -16,6 +16,27 @@ export const SAMPLES = [
     build: () => SampleWriter.legalCaseMix()
   },
   {
+    id: 'legal-soa-baseline',
+    title: '合法样本：单 SOA 区基线',
+    kind: 'legal',
+    description: '一条区顶点 SOA（MNAME/RNAME 随后缀改写）加 www/api/txt 记录；可作为 IXFR 合入前的线上基线，序号 2024010101。',
+    build: () => SampleWriter.legalSoaBaseline()
+  },
+  {
+    id: 'legal-axfr',
+    title: '合法样本：多帧 AXFR（SOA 首尾闭合）',
+    kind: 'legal',
+    description: '三个帧承载完整区：首帧起始 SOA，中间帧数据记录，末帧以内容相同的 SOA 收尾（RFC 5936）。',
+    build: () => SampleWriter.legalAxfrFrames()
+  },
+  {
+    id: 'legal-ixfr',
+    title: '合法样本：跨帧多段 IXFR 增量',
+    kind: 'legal',
+    description: 'ANSWER 跨三帧拼接，含两段“起始 SOA/删项/下一 SOA/增项”；首段接续基线序号 2024010101 并按 RFC 1982 递增；删除项 TTL 与大小写不同仍须匹配。',
+    build: () => SampleWriter.legalIxfrFrames()
+  },
+  {
     id: 'bad-truncated',
     title: '畸形样本：报文被截断',
     kind: 'bad',
@@ -70,6 +91,62 @@ export const SAMPLES = [
     kind: 'bad',
     description: 'A 记录 RDLENGTH=3；CNAME 的 RDLENGTH 比目标名多 2；TXT 字符段超出 RDLENGTH。',
     build: () => SampleWriter.badRdlength()
+  },
+  {
+    id: 'bad-soa-rdlength',
+    title: '畸形样本：SOA RDATA 被截断',
+    kind: 'bad',
+    description: 'SOA 的 MNAME/RNAME 之后五字段只剩 16 字节（应为 20），解析器报 rdlength-mismatch 与包内偏移。',
+    build: () => SampleWriter.badSoaRdlength()
+  },
+  {
+    id: 'bad-ixfr-serial-mismatch',
+    title: '畸形样本：IXFR 序号失配',
+    kind: 'bad-zone',
+    description: '段起始 SOA 序号 1999010101 与线上基线序号 2024010101 不一致（先上线 legal-soa-baseline 再演练本样本）。',
+    build: () => SampleWriter.badIxfrSerialMismatch()
+  },
+  {
+    id: 'bad-ixfr-delete-missing',
+    title: '畸形样本：删除区内不存在的记录',
+    kind: 'bad-zone',
+    description: 'IXFR 试图删除 ghost.corp.example.com 的 A 记录，但基线中没有该名称；报包号、偏移与 zone-delete-missing。',
+    build: () => SampleWriter.badIxfrDeleteMissing()
+  },
+  {
+    id: 'bad-ixfr-out-of-zone',
+    title: '畸形样本：新增区外名',
+    kind: 'bad-zone',
+    description: '增项 www.other.example.org 不属于区 corp.example.com，报 zone-out-of-zone。',
+    build: () => SampleWriter.badIxfrOutOfZone()
+  },
+  {
+    id: 'bad-ixfr-serial-not-incremented',
+    title: '畸形样本：SOA 序号未按 RFC 1982 递增',
+    kind: 'bad-zone',
+    description: '段结束 SOA 与起始 SOA 同序号 2024010101，报 ixfr-serial-not-incremented。',
+    build: () => SampleWriter.badIxfrSerialNotIncremented()
+  },
+  {
+    id: 'bad-ixfr-duplicate',
+    title: '畸形样本：重项新增',
+    kind: 'bad-zone',
+    description: '增项与基线中 www 的 A 记录同名同型同 RDATA（TTL 不同仍视为重复），报 zone-duplicate-record。',
+    build: () => SampleWriter.badIxfrDuplicate()
+  },
+  {
+    id: 'bad-ixfr-cname-conflict',
+    title: '畸形样本：CNAME 冲突',
+    kind: 'bad-zone',
+    description: 'www 已存在 A 记录，IXFR 又在同名属主添加 CNAME，报 zone-cname-conflict。',
+    build: () => SampleWriter.badIxfrCnameConflict()
+  },
+  {
+    id: 'bad-axfr-soa-mismatch',
+    title: '畸形样本：AXFR 首尾 SOA 不一致',
+    kind: 'bad-zone',
+    description: 'AXFR 收尾 SOA 序号与起始 SOA 不同，违反 RFC 5936，报 ixfr-structure。',
+    build: () => SampleWriter.badAxfrSoaMismatch()
   }
 ];
 

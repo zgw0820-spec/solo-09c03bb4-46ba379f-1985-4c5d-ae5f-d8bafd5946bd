@@ -32,7 +32,11 @@ export function answerQuery(snapshot, msg, { now = Date.now() } = {}) {
 
   let rcode = 0;
   let answerRecords = [];
-  if (!snapshot) {
+  // Zone transfer meta-types are only served over TCP (5353/tcp). On UDP they
+  // get a deterministic NOTIMP instead of being silently treated as records.
+  if (q.type === 251 || q.type === 252) {
+    rcode = 4; // NOTIMP
+  } else if (!snapshot) {
     rcode = 3; // no policy published yet: behave like an empty zone
   } else {
     const lookup = q.class === 1 ? snapshot.resolve(q.name, q.type, q.class) : null;
@@ -77,7 +81,9 @@ export function answerQuery(snapshot, msg, { now = Date.now() } = {}) {
             ? `${nameText(a.rdata.target)} ${a.rdata.port}`
             : a.type === 16
               ? a.rdata.strings.map((s) => Buffer.from(s).toString()).join(' | ')
-              : '';
+              : a.type === 6
+                ? `serial=${a.rdata.serial >>> 0} ${nameText(a.rdata.mname)} ${nameText(a.rdata.rname)}`
+                : '';
     view.answers.push({
       typeName: TYPE_NAMES[a.type] || `TYPE${a.type}`,
       nameText: nameText(a.name),

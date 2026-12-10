@@ -2,10 +2,12 @@ import http from 'node:http';
 import { Readable } from 'node:stream';
 import { LiveStore, streamFrames, computeStreamHash } from './liveStore.js';
 import { UdpDnsServer } from './dnsServer.js';
+import { TcpDnsServer } from './tcpServer.js';
 import { answerQuery } from './resolver.js';
 import { encodeQuery } from '../dns/encoder.js';
 import { parseReplayStream, parsePacket } from '../dns/parser.js';
 import { nameText } from '../dns/wire.js';
+import { generateTransfer, frameTcpMessage, describePlan } from '../dns/transfer.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,10 +27,11 @@ const MIME = {
 };
 
 export class AppServer {
-  constructor({ store = new LiveStore(), dnsServer = null, logger = console } = {}) {
+  constructor({ store = new LiveStore(), dnsServer = null, tcpDnsServer = null, logger = console } = {}) {
     this.store = store;
     this.logger = logger;
     this.dnsServer = dnsServer || new UdpDnsServer({ store, port: Number(process.env.DNS_PORT || 5353), logger });
+    this.tcpDnsServer = tcpDnsServer || new TcpDnsServer({ store, port: Number(process.env.DNS_PORT || 5353), logger });
     this.server = null;
     this.sseClients = new Set();
     this.startedAt = Date.now();
@@ -59,6 +62,11 @@ export class AppServer {
       } catch (err) {
         this.logger.error?.(`UDP DNS 未能启动：${err.message}（网页试查仍可用）`);
       }
+      try {
+        await this.tcpDnsServer.start();
+      } catch (err) {
+        this.logger.error?.(`TCP DNS(AXFR/IXFR) 未能启动：${err.message}`);
+      }
     }
     this.notifyState();
     return this.server.address();
@@ -75,6 +83,7 @@ export class AppServer {
     }
     this.sseClients.clear();
     await this.dnsServer.stop();
+    await this.tcpDnsServer.stop();
     if (!this.server) return;
     await new Promise((resolve) => this.server.close(() => resolve()));
   }
@@ -161,8 +170,10 @@ export class AppServer {
     if (m === 'GET' && p === '/api/stream/download') return this.streamDownload(req, res, url);
     if (m === 'HEAD' && p === '/api/stream/download') return this.streamDownload(req, res, url, true);
 
+    if (m === 'GET' && p === '/api/zone/transfer') return this.zoneTransfer(req, res, url);
+
     if (m === 'GET' && p === '/api/dns/status') {
-      return sendJson(res, 200, { ok: true, dns: this.dnsServer.status(), ...this.statePayload() });
+      return sendJson(res, 200, { ok: true, dns: this.dnsServer.status(), tcp: this.tcpDnsServer.status(), ...this.statePayload() });
     }
     return sendJson(res, 404, { ok: false, error: 'not-found', reason: `接口 ${m} ${p} 不存在` });
   }
@@ -174,6 +185,7 @@ export class AppServer {
       state: {
         ...this.store.state(),
         dns: this.dnsServer.status(),
+        tcp: this.tcpDnsServer.status(),
         sampleCount: this.store.listSamples().length,
         history: this.store.publishHistory
       },
@@ -200,9 +212,9 @@ export class AppServer {
   webQuery(body) {
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     const type = typeof body?.type === 'string' ? body.type.toUpperCase() : 'A';
-    const typeCode = { A: 1, AAAA: 28, CNAME: 5, SRV: 33, TXT: 16 }[type];
+    const typeCode = { A: 1, AAAA: 28, CNAME: 5, SRV: 33, TXT: 16, SOA: 6 }[type];
     if (!name || !typeCode) {
-      return { ok: false, error: 'bad-query', reason: '请填写域名并选择 A/AAAA/CNAME/SRV/TXT 类型' };
+      return { ok: false, error: 'bad-query', reason: '请填写域名并选择 A/AAAA/CNAME/SRV/TXT/SOA 类型' };
     }
     const labels = parseInputName(name);
     if (!labels) {
@@ -357,6 +369,83 @@ export class AppServer {
     res.on('close', finish);
     res.on('finish', finish);
     res.on('error', finish);
+    body.pipe(res);
+  }
+
+  // Web counterpart of the 5353/tcp service: AXFR, or IXFR with an optional
+  // client SOA serial (?serial=N). Same planner as TCP so behaviour matches:
+  // same serial -> single SOA; retained history hit -> IXFR; otherwise AXFR.
+  // The body is RFC 1035 TCP-style framed DNS messages, generated on demand,
+  // each frame with its own independent 0xC0 compression table.
+  zoneTransfer(req, res, url) {
+    const current = this.store.active();
+    if (!current || !current.zone) {
+      return sendJson(res, 409, { ok: false, error: 'no-zone', reason: '尚未上线含 SOA 的区快照，无法提供 AXFR/IXFR' });
+    }
+    const qtypeText = (url.searchParams.get('type') || 'AXFR').toUpperCase();
+    const qtype = qtypeText === 'IXFR' ? 251 : 252;
+    const name = url.searchParams.get('name') || current.zone.apexLabels.map((l) => l.toString()).join('.');
+    const labels = parseInputName(name);
+    if (!labels) {
+      return sendJson(res, 400, { ok: false, error: 'bad-name', reason: `区顶点名 "${name}" 格式不合法` });
+    }
+    let clientSerial = null;
+    const serialParam = url.searchParams.get('serial');
+    if (serialParam != null && serialParam !== '') {
+      clientSerial = Number(serialParam) >>> 0;
+      if (!/^\d+$/.test(serialParam)) {
+        return sendJson(res, 400, { ok: false, error: 'bad-serial', reason: `序号 "${serialParam}" 必须是 0..4294967295 的整数` });
+      }
+    }
+
+    const transfer = generateTransfer({
+      history: this.store.registry.history,
+      question: { name: labels, type: qtype, class: 1 },
+      id: 0x5846,
+      clientSerial
+    });
+    if (!transfer) {
+      return sendJson(res, 409, { ok: false, error: 'no-zone', reason: '没有匹配该区顶点的已发布区' });
+    }
+    const plan = describePlan(transfer.plan);
+    const framedChunks = transfer.frames.map((frame) => frameTcpMessage(frame));
+    const totalBytes = framedChunks.reduce((a, b) => a + b.length, 0);
+
+    res.writeHead(200, {
+      'content-type': 'application/octet-stream',
+      'content-disposition': `attachment; filename="${plan.kind}-${transfer.serial}.stream"`,
+      'cache-control': 'no-store',
+      'x-transfer-kind': plan.kind,
+      'x-transfer-reason': encodeURIComponent(plan.reason),
+      'x-frame-count': String(transfer.frames.length),
+      'x-serial': String(transfer.serial),
+      'x-stream-bytes': String(totalBytes)
+    });
+
+    this.store.downloadRequests += 1;
+    this.store.inFlightDownloads += 1;
+    this.notifyState();
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      this.store.inFlightDownloads = Math.max(0, this.store.inFlightDownloads - 1);
+      this.notifyState();
+    };
+    res.on('close', finish);
+    res.on('finish', finish);
+    res.on('error', finish);
+
+    // Generate lazily: only one framed message is buffered at a time, so memory
+    // stays bounded regardless of zone size or concurrent clients.
+    const body = Readable.from((async function* () {
+      for (const chunk of framedChunks) {
+        yield chunk;
+      }
+    })());
+    body.on('data', (chunk) => {
+      this.store.bytesStreamed += chunk.length;
+    });
     body.pipe(res);
   }
 

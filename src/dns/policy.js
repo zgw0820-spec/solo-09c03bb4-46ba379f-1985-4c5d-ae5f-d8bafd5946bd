@@ -170,6 +170,19 @@ export function rewritePacket(packet, policy) {
         nameRewrites += 1;
         rdata = { ...rdata, target: tr.labels, rewritten: true };
       }
+    } else if (rec.type === 6) {
+      // SOA carries two domain objects in RDATA: MNAME and RNAME. Both must
+      // follow the suffix change (RFC 2181-style, labels rewritten wholesale).
+      const mr = rewriteLabels(rec.rdata.mname, policy);
+      const rr = rewriteLabels(rec.rdata.rname, policy);
+      totalWire.before += mr.before + rr.before;
+      totalWire.after += mr.after + rr.after;
+      const next = { ...rdata, mname: mr.labels, rname: rr.labels };
+      if (mr.rewritten || rr.rewritten) {
+        nameRewrites += (mr.rewritten ? 1 : 0) + (rr.rewritten ? 1 : 0);
+        next.rewritten = true;
+      }
+      rdata = next;
     }
     const fp = recordFingerprint(rec);
     if (r.rewritten && !seenNames.has(fp)) seenNames.add(fp);
@@ -235,6 +248,20 @@ export function assertRewrittenLimits(rewrittenPackets, policy) {
             packetIndex: p.index,
             field: 'SRV_TARGET'
           });
+        }
+        if (rec.type === 6) {
+          if (nameWireLength(rec.rdata.mname) > MAX_NAME_WIRE) {
+            throw new PolicyError('name-too-long', `改写后 SOA MNAME 线长超过 ${MAX_NAME_WIRE} 字节`, {
+              packetIndex: p.index,
+              field: 'SOA_MNAME'
+            });
+          }
+          if (nameWireLength(rec.rdata.rname) > MAX_NAME_WIRE) {
+            throw new PolicyError('name-too-long', `改写后 SOA RNAME 线长超过 ${MAX_NAME_WIRE} 字节`, {
+              packetIndex: p.index,
+              field: 'SOA_RNAME'
+            });
+          }
         }
       }
     }
